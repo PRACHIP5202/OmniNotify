@@ -24,10 +24,11 @@ public class Notification {
     private String clientRequestId;
 
     private String userId;
+    private String recipientEmail;
+    private String subject;
     private String message;
 
     private String priority; // high, normal, low
-    private String channel;
 
     private int retryCount;
 

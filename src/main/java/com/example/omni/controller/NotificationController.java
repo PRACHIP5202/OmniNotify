@@ -1,43 +1,46 @@
 package com.example.omni.controller;
 
 import com.example.omni.model.Notification;
-import com.example.omni.repository.NotificationRepository;
 import com.example.omni.service.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequiredArgsConstructor
 public class NotificationController {
 
     private final NotificationService service;
-    private final NotificationRepository repo;
 
     @PostMapping("/notify")
     public ResponseEntity<?> send(@RequestBody NotificationRequest req) {
-
-        Optional<Notification> existing =
-                repo.findByClientRequestId(req.getClientRequestId());
-
-        if (existing.isPresent()) {
-            return ResponseEntity.ok(Map.of("id", existing.get().getId()));
-        }
-
         Notification n = service.create(req);
-
         return ResponseEntity.ok(Map.of("id", n.getId()));
     }
 
     @GetMapping("/notify/{id}/status")
     public ResponseEntity<?> status(@PathVariable UUID id) {
-        Notification n = repo.findById(id).orElseThrow();
+        Notification n = service.getById(id);
 
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("status", n.getStatus());
+        response.put("retry", n.getRetryCount());
+        response.put("recipientEmail", n.getRecipientEmail());
+        response.put("subject", n.getSubject());
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/notify/{id}/resend")
+    public ResponseEntity<?> resend(@PathVariable UUID id) {
+        Notification n = service.resend(id);
         return ResponseEntity.ok(Map.of(
-                "status", n.getStatus(),
-                "retry", n.getRetryCount()
+                "id", n.getId(),
+                "status", n.getStatus()
         ));
     }
 }

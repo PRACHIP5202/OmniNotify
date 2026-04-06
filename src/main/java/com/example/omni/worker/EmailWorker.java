@@ -1,148 +1,138 @@
 package com.example.omni.worker;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.example.omni.model.*;
-import com.example.omni.provider.SmsProvider;
+import com.example.omni.model.DeliveryLog;
+import com.example.omni.model.MailAudit;
+import com.example.omni.model.Notification;
+import com.example.omni.model.NotificationStatus;
 import com.example.omni.provider.EmailProvider;
-import com.example.omni.repository.NotificationRepository;
 import com.example.omni.repository.DeliveryLogRepository;
-
+import com.example.omni.repository.MailAuditRepository;
+import com.example.omni.repository.NotificationRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.scheduling.annotation.*;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 
 @Component
 @RequiredArgsConstructor
-public class SmsWorker {
+public class EmailWorker {
 
     private final StringRedisTemplate redis;
-    private final SmsProvider provider;
+    private final EmailProvider provider;
     private final NotificationRepository repo;
     private final DeliveryLogRepository deliveryLogRepo;
-
-    @Autowired
-    private EmailProvider emailProvider;
-
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final MailAuditRepository mailAuditRepo;
+    private final ObjectMapper mapper;
 
     @Async
     @Scheduled(fixedDelay = 200)
     public void process() {
-
         String job = getJob();
-
         if (job == null) return;
 
+        Notification n = null;
         try {
-            Notification n = mapper.readValue(job, Notification.class);
+            n = mapper.readValue(job, Notification.class);
 
-            // 🔹 mark processing
             n.setStatus(NotificationStatus.PROCESSING);
             repo.save(n);
 
             rateLimit();
+            provider.send(n.getRecipientEmail(), n.getSubject(), n.getMessage());
 
-            // 🔹 send SMS
-            provider.send(n.getMessage());
-
-            // 🔹 success
             n.setStatus(NotificationStatus.DELIVERED);
             repo.save(n);
 
-            // 🔹 log success
+            saveOutgoingAudit(n, "SENT", null);
+
             deliveryLogRepo.save(
                     DeliveryLog.builder()
                             .notificationId(n.getId())
-                            .channel("sms")
+                            .channel("email")
                             .status("SUCCESS")
                             .timestamp(LocalDateTime.now())
                             .build()
             );
 
-            // 🔹 remove from processing queue
-            redis.opsForList().remove("sms:processing", 1, job);
-
+            redis.opsForList().remove("email:processing", 1, job);
         } catch (Exception e) {
-            handleFailure(job, e);
+            handleFailure(job, n, e);
         }
     }
 
-    // 🔥 SAFE QUEUE
     private String getJob() {
         String[] priorities = {"high", "normal", "low"};
-
         for (String p : priorities) {
             String job = redis.opsForList()
-                    .rightPopAndLeftPush("sms:queue:" + p, "sms:processing");
-
+                    .rightPopAndLeftPush("email:queue:" + p, "email:processing");
             if (job != null) return job;
         }
         return null;
     }
 
-    // 🔥 FAILURE HANDLER (ALL RETRY LOGIC HERE)
-    private void handleFailure(String job, Exception e) {
+    private void handleFailure(String job, Notification n, Exception e) {
         try {
-            Notification n = mapper.readValue(job, Notification.class);
+            if (n == null) {
+                n = mapper.readValue(job, Notification.class);
+            }
 
             int retry = n.getRetryCount();
-
-            // 🔁 RETRY LOGIC
             if (retry < 3) {
-
                 n.setRetryCount(retry + 1);
-
+                repo.save(n);
                 long delay = (long) Math.pow(2, retry) * 1000;
                 Thread.sleep(delay);
 
                 redis.opsForList().leftPush(
-                        "sms:queue:normal",
+                        "email:queue:normal",
                         mapper.writeValueAsString(n)
                 );
-
             } else {
-                // 🔻 FINAL FAILURE → FALLBACK
-                fallbackToEmail(n);
+                n.setStatus(NotificationStatus.FAILED);
+                repo.save(n);
             }
 
-            // 🔹 log failure
+            saveOutgoingAudit(n, retry < 3 ? "RETRY_FAILED" : "FAILED", e.getMessage());
+
             deliveryLogRepo.save(
                     DeliveryLog.builder()
                             .notificationId(n.getId())
-                            .channel("sms")
+                            .channel("email")
                             .status("FAILED")
                             .errorMessage(e.getMessage())
                             .timestamp(LocalDateTime.now())
                             .build()
             );
 
-            // 🔹 remove from processing queue
-            redis.opsForList().remove("sms:processing", 1, job);
-
+            redis.opsForList().remove("email:processing", 1, job);
         } catch (Exception ex) {
             ex.printStackTrace();
         }
     }
 
-    // 🔥 FALLBACK
-    private void fallbackToEmail(Notification n) {
-        try {
-            emailProvider.send(n.getMessage());
-            n.setStatus(NotificationStatus.DELIVERED);
-        } catch (Exception e) {
-            n.setStatus(NotificationStatus.FAILED);
-        }
-        repo.save(n);
-    }
-
-    // 🔥 RATE LIMIT
     private void rateLimit() {
         try {
             Thread.sleep(100);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void saveOutgoingAudit(Notification n, String status, String errorMessage) {
+        mailAuditRepo.save(
+                MailAudit.builder()
+                        .notificationId(n.getId())
+                        .direction("OUTGOING")
+                        .recipientEmail(n.getRecipientEmail())
+                        .subject(n.getSubject())
+                        .body(n.getMessage())
+                        .status(status)
+                        .errorMessage(errorMessage)
+                        .timestamp(LocalDateTime.now())
+                        .build()
+        );
     }
 }
