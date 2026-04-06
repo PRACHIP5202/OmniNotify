@@ -11,7 +11,10 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -77,6 +80,24 @@ public class NotificationService {
 
     public Notification getById(UUID id) {
         return repo.findById(id).orElseThrow();
+    }
+
+    public Map<String, Object> getHistory(UUID id) {
+        Notification n = getById(id);
+        List<MailAudit> events = mailAuditRepo.findAllByNotificationIdOrderByTimestampAsc(id);
+        long sentCount = mailAuditRepo
+                .countByNotificationIdAndDirectionIgnoreCaseAndStatusIgnoreCase(id, "OUTGOING", "SENT");
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("id", n.getId());
+        response.put("status", n.getStatus());
+        response.put("retry", n.getRetryCount());
+        response.put("recipientEmail", n.getRecipientEmail());
+        response.put("subject", n.getSubject());
+        response.put("sentCount", sentCount);
+        response.put("history", events);
+
+        return response;
     }
 
     private void validateRequest(NotificationRequest req) {

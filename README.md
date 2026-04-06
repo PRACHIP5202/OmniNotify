@@ -159,6 +159,43 @@ curl:
 curl -X POST http://localhost:8080/notify/<notification-uuid>/resend
 ```
 
+### History
+
+GET http://localhost:8080/notify/{id}/history
+
+Returns the full audit timeline and how many times the mail was successfully sent.
+
+Sample response:
+
+```json
+{
+  "id": "<notification-uuid>",
+  "status": "DELIVERED",
+  "retry": 0,
+  "recipientEmail": "real-receiver@gmail.com",
+  "subject": "Welcome",
+  "sentCount": 2,
+  "history": [
+    {
+      "direction": "INCOMING",
+      "status": "RECEIVED"
+    },
+    {
+      "direction": "OUTGOING",
+      "status": "SENT"
+    },
+    {
+      "direction": "INCOMING",
+      "status": "RESEND_REQUESTED"
+    },
+    {
+      "direction": "OUTGOING",
+      "status": "SENT"
+    }
+  ]
+}
+```
+
 ## Verification Steps
 
 ### 1) Verify Redis queue activity

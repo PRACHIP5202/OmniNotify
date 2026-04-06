@@ -43,4 +43,9 @@ public class NotificationController {
                 "status", n.getStatus()
         ));
     }
+
+    @GetMapping("/notify/{id}/history")
+    public ResponseEntity<?> history(@PathVariable UUID id) {
+        return ResponseEntity.ok(service.getHistory(id));
+    }
 }

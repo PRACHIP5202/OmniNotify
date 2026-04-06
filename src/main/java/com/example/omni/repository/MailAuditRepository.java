@@ -8,4 +8,5 @@ import java.util.UUID;
 
 public interface MailAuditRepository extends JpaRepository<MailAudit, UUID> {
     List<MailAudit> findAllByNotificationIdOrderByTimestampAsc(UUID notificationId);
+    long countByNotificationIdAndDirectionIgnoreCaseAndStatusIgnoreCase(UUID notificationId, String direction, String status);
 }
